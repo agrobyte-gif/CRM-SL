@@ -56,7 +56,8 @@ describe('node: protocol for builtin imports', () => {
     const violations = collectSourceFiles()
       .flatMap((filePath) =>
         findBareBuiltinImports(filePath).map(
-          (specifier) => `${relative(cliDir, filePath)}: import from '${specifier}'`,
+          (specifier) =>
+            `${relative(cliDir, filePath)}: import from '${specifier}'`,
         ),
       )
       .sort();
