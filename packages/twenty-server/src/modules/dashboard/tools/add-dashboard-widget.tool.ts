@@ -1,3 +1,4 @@
+import { PageLayoutTabLayoutMode } from 'twenty-shared/types';
 import { z } from 'zod';
 
 import { type CreatePageLayoutWidgetInput } from 'src/engine/metadata-modules/page-layout-widget/dtos/inputs/create-page-layout-widget.input';
@@ -77,11 +78,16 @@ See create_complete_dashboard for full configuration examples.`,
         parameters,
         identifierMaps,
       );
+      const { gridPosition, ...widgetInput } = widgetWithMetadataIds;
 
       const widget = await deps.pageLayoutWidgetService.create({
         input: {
-          ...widgetWithMetadataIds,
+          ...widgetInput,
           pageLayoutTabId: parameters.pageLayoutTabId,
+          position: {
+            layoutMode: PageLayoutTabLayoutMode.GRID,
+            ...gridPosition,
+          },
         } as CreatePageLayoutWidgetInput,
         workspaceId: context.workspaceId,
       });
@@ -93,7 +99,7 @@ See create_complete_dashboard for full configuration examples.`,
           widgetId: widget.id,
           title: widget.title,
           type: widget.type,
-          gridPosition: widget.gridPosition,
+          position: widget.position,
           pageLayoutTabId: parameters.pageLayoutTabId,
         },
       };

@@ -26,7 +26,6 @@ const makeWidget = (
     title: id,
     isActive: true,
     type: WidgetType.FIELDS,
-    gridPosition: { column: 0, columnSpan: 1, row: 0, rowSpan: 1 },
     configuration: { __typename: 'FieldsConfiguration' as const },
     position: {
       __typename: 'PageLayoutWidgetVerticalListPosition' as const,
@@ -143,7 +142,7 @@ describe('useMoveWidgetToTab', () => {
     const draft = store.get(getDraftAtom());
 
     const tab1Positions = draft.tabs[0].widgets.map((w) => {
-      if (w.position && 'index' in w.position) {
+      if ('index' in w.position) {
         return w.position.index;
       }
       return -1;

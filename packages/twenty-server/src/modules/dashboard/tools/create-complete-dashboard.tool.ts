@@ -1,3 +1,4 @@
+import { PageLayoutTabLayoutMode } from 'twenty-shared/types';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
 
@@ -156,11 +157,16 @@ AGGREGATION OPERATIONS: COUNT, SUM, AVG, MIN, MAX, COUNT_EMPTY, COUNT_NOT_EMPTY`
           const widgetWithMetadataIds = identifierMaps
             ? resolveWidgetFieldNamesToIds(widget, identifierMaps)
             : widget;
+          const { gridPosition, ...widgetInput } = widgetWithMetadataIds;
 
           const createdWidget = await deps.pageLayoutWidgetService.create({
             input: {
-              ...widgetWithMetadataIds,
+              ...widgetInput,
               pageLayoutTabId: pageLayoutTab.id,
+              position: {
+                layoutMode: PageLayoutTabLayoutMode.GRID,
+                ...gridPosition,
+              },
             } as CreatePageLayoutWidgetInput,
             workspaceId: context.workspaceId,
           });

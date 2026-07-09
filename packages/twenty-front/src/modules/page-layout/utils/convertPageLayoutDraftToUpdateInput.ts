@@ -1,3 +1,5 @@
+import { DEFAULT_WIDGET_SIZE } from 'twenty-shared/constants';
+
 import { type DraftPageLayout } from '@/page-layout/types/DraftPageLayout';
 import { type PageLayoutWidget } from '@/page-layout/types/PageLayoutWidget';
 import {
@@ -26,14 +28,20 @@ const buildWidgetPosition = (
       return {
         layoutMode: PageLayoutTabLayoutMode.CANVAS,
       };
-    case PageLayoutTabLayoutMode.GRID:
+    case PageLayoutTabLayoutMode.GRID: {
+      const gridPosition =
+        widget.position?.__typename === 'PageLayoutWidgetGridPosition'
+          ? widget.position
+          : undefined;
+
       return {
         layoutMode: PageLayoutTabLayoutMode.GRID,
-        row: widget.gridPosition.row,
-        column: widget.gridPosition.column,
-        rowSpan: widget.gridPosition.rowSpan,
-        columnSpan: widget.gridPosition.columnSpan,
+        row: gridPosition?.row ?? 0,
+        column: gridPosition?.column ?? 0,
+        rowSpan: gridPosition?.rowSpan ?? DEFAULT_WIDGET_SIZE.default.h,
+        columnSpan: gridPosition?.columnSpan ?? DEFAULT_WIDGET_SIZE.default.w,
       };
+    }
   }
 };
 
@@ -59,12 +67,6 @@ export const convertPageLayoutDraftToUpdateInput = (
             title: widget.title,
             type: widget.type,
             objectMetadataId: widget.objectMetadataId ?? null,
-            gridPosition: {
-              row: widget.gridPosition.row,
-              column: widget.gridPosition.column,
-              rowSpan: widget.gridPosition.rowSpan,
-              columnSpan: widget.gridPosition.columnSpan,
-            },
             position: buildWidgetPosition(
               widget,
               widgetIndex,

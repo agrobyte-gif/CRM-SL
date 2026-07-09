@@ -1,4 +1,5 @@
 import { isNonEmptyString } from '@sniptt/guards';
+import { PageLayoutTabLayoutMode } from 'twenty-shared/types';
 import { isDefined, isEmptyObject } from 'twenty-shared/utils';
 import { z } from 'zod';
 
@@ -71,7 +72,8 @@ Only provide fields you want to change - others remain unchanged.`,
     configuration?: WidgetConfigurationInput;
   }) => {
     try {
-      const { widgetId, objectName, configuration, ...rest } = parameters;
+      const { widgetId, gridPosition, objectName, configuration, ...rest } =
+        parameters;
 
       const hasConfigurationUpdate =
         isDefined(configuration) && !isEmptyObject(configuration);
@@ -114,6 +116,14 @@ Only provide fields you want to change - others remain unchanged.`,
       const updateData = Object.fromEntries(
         Object.entries({
           ...rest,
+          ...(isDefined(gridPosition)
+            ? {
+                position: {
+                  layoutMode: PageLayoutTabLayoutMode.GRID,
+                  ...gridPosition,
+                },
+              }
+            : {}),
           objectMetadataId: resolvedObjectMetadataId,
           configuration: resolvedConfiguration,
         }).filter(([key, value]) => {
@@ -141,7 +151,7 @@ Only provide fields you want to change - others remain unchanged.`,
           widgetId: widget.id,
           title: widget.title,
           type: widget.type,
-          gridPosition: widget.gridPosition,
+          position: widget.position,
           configuration: widget.configuration,
         },
       };
