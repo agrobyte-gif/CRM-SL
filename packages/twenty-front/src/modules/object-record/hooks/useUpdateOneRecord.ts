@@ -264,7 +264,7 @@ export const useUpdateOneRecord = () => {
         throw error;
       });
 
-    await refetchAggregateQueries({
+    refetchAggregateQueries({
       objectMetadataNamePlural: objectMetadataItem.namePlural,
     });
 
