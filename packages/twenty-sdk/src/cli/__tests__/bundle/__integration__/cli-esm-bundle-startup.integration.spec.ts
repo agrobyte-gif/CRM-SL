@@ -26,7 +26,9 @@ describe('CLI ESM bundle startup', () => {
   // Locally the bundle may not be built; skip rather than fail. In CI the
   // sdk-test job always runs `nx build twenty-sdk` first, so we require it there
   // and never let a missing artifact pass as green.
-  it.skipIf(!isBundleBuilt && !process.env.CI)(
+  const runOrSkip = isBundleBuilt || process.env.CI ? it : it.skip;
+
+  runOrSkip(
     'runs `--help` from the bundled .mjs entry without a CJS-in-ESM crash',
     () => {
       if (!isBundleBuilt) {
