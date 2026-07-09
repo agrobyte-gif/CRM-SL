@@ -14,11 +14,15 @@ import {
   fetchAllNodes,
   type ConnectionPage,
 } from 'src/logic-functions/data/fetch-all-nodes.util';
+import { getCurrentWorkspaceId } from 'src/logic-functions/data/get-current-workspace-id.util';
 import { getRecallBot } from 'src/logic-functions/recall-api/get-recall-bot.util';
+import {
+  listScheduledRecallBots,
+  type RecallScheduledBot,
+} from 'src/logic-functions/recall-api/list-scheduled-recall-bots.util';
 import { ingestCallRecordingMedia } from 'src/logic-functions/flows/ingest-call-recording-media.util';
 import { isCallRecordingStatusDowngrade } from 'src/logic-functions/domain/is-call-recording-status-downgrade.util';
 import { isNonEmptyString } from 'src/logic-functions/utils/is-non-empty-string.util';
-import { parseTranscriptMarker } from 'src/logic-functions/domain/parse-transcript-marker.util';
 import { persistCallRecordingProgress } from 'src/logic-functions/flows/persist-call-recording-progress.util';
 import { reconcileCallRecordingTranscriptArtifact } from 'src/logic-functions/flows/reconcile-call-recording-transcript-artifact.util';
 import { type ConvergeDivergedCallRecordingsResult } from 'src/logic-functions/flows/converge-diverged-call-recordings-result.type';
@@ -27,6 +31,11 @@ import { updateCallRecording } from 'src/logic-functions/data/update-call-record
 import { type CallRecordingUpdateFields } from 'src/logic-functions/types/call-recording-update-fields.type';
 
 const CONVERGENCE_LOOKBACK_DAYS = 7;
+// One extra day so a bot whose join time precedes its meeting-end anchor still lists.
+const CONVERGENCE_BOT_LIST_LOOKBACK_DAYS = CONVERGENCE_LOOKBACK_DAYS + 1;
+const CONVERGENCE_BOT_LIST_LOOKAHEAD_MS = 60 * 60 * 1000;
+const CONVERGENCE_PER_ID_FALLBACK_LIMIT = 25;
+const CONVERGENCE_PER_ID_FALLBACK_ROTATION_INTERVAL_MS = 15 * 60 * 1000;
 
 type DivergedCallRecordingCandidate = {
   id: string;
@@ -59,7 +68,6 @@ type DivergedCallRecordingNode = {
   calendarEvent?: { startsAt?: string | null; endsAt?: string | null } | null;
 };
 
-// Webhook deliveries get lost; this pull pass re-derives state from Recall.
 export const convergeDivergedCallRecordings = async ({
   client,
   now,
@@ -79,6 +87,9 @@ export const convergeDivergedCallRecordings = async ({
     unconvergeableCallRecordingIds: [],
     skippedNotStartedCallRecordingIds: [],
   };
+  const actionableCandidates: Array<
+    DivergedCallRecordingCandidate & { externalBotId: string }
+  > = [];
 
   for (const candidate of candidates) {
     if (isOutsideConvergenceBound(candidate, convergenceLowerBound)) {
@@ -102,16 +113,133 @@ export const convergeDivergedCallRecordings = async ({
       continue;
     }
 
+    actionableCandidates.push({
+      ...candidate,
+      externalBotId: candidate.externalBotId,
+    });
+  }
+
+  if (actionableCandidates.length === 0) {
+    return result;
+  }
+
+  const listedBotsById = await listConvergenceBotsById(now);
+
+  // A failed list means Recall is degraded; fanning out per-id reads would add load exactly when the provider asks for less.
+  if (isUndefined(listedBotsById)) {
+    return result;
+  }
+
+  const orderedActionableCandidates = rotateActionableCandidatesForFallback({
+    candidates: actionableCandidates,
+    now,
+  });
+  let remainingPerIdFallbackCount = CONVERGENCE_PER_ID_FALLBACK_LIMIT;
+
+  for (const candidate of orderedActionableCandidates) {
+    const listedBot = listedBotsById.get(candidate.externalBotId);
+    const canFallbackToPerIdFetch =
+      isUndefined(listedBot) && remainingPerIdFallbackCount > 0;
+
+    if (canFallbackToPerIdFetch) {
+      remainingPerIdFallbackCount -= 1;
+    }
+
+    if (isUndefined(listedBot) && !canFallbackToPerIdFetch) {
+      console.warn(
+        `[call-recorder] skipping Recall bot ${candidate.externalBotId} for call recording ${candidate.id}: per-id convergence fallback budget exhausted`,
+      );
+
+      continue;
+    }
+
     await convergeCallRecording({
       client,
       candidate,
       externalBotId: candidate.externalBotId,
+      listedBot,
+      canFallbackToPerIdFetch,
       now,
       result,
     });
   }
 
   return result;
+};
+
+const rotateActionableCandidatesForFallback = <
+  Candidate extends DivergedCallRecordingCandidate,
+>({
+  candidates,
+  now,
+}: {
+  candidates: Candidate[];
+  now: Date;
+}): Candidate[] => {
+  if (candidates.length <= CONVERGENCE_PER_ID_FALLBACK_LIMIT) {
+    return candidates;
+  }
+
+  const rotationOffset =
+    Math.floor(
+      now.getTime() / CONVERGENCE_PER_ID_FALLBACK_ROTATION_INTERVAL_MS,
+    ) % candidates.length;
+
+  return [
+    ...candidates.slice(rotationOffset),
+    ...candidates.slice(0, rotationOffset),
+  ];
+};
+
+const listConvergenceBotsById = async (
+  now: Date,
+): Promise<Map<string, Record<string, unknown>> | undefined> => {
+  const currentWorkspaceId = getCurrentWorkspaceId();
+
+  if (isUndefined(currentWorkspaceId)) {
+    return new Map();
+  }
+
+  const listResult = await listScheduledRecallBots({
+    joinAtAfter: new Date(
+      now.getTime() - CONVERGENCE_BOT_LIST_LOOKBACK_DAYS * 24 * 60 * 60 * 1000,
+    ).toISOString(),
+    joinAtBefore: new Date(
+      now.getTime() + CONVERGENCE_BOT_LIST_LOOKAHEAD_MS,
+    ).toISOString(),
+    metadata: { twentyWorkspaceId: currentWorkspaceId },
+  });
+
+  if (!listResult.ok) {
+    console.warn(
+      `[call-recorder] failed to list Recall bots for convergence, deferring to the next run: ${listResult.errorMessage}`,
+    );
+
+    return undefined;
+  }
+
+  return new Map(
+    listResult.bots
+      .filter((bot) =>
+        isCurrentWorkspaceManagedBot({ bot, currentWorkspaceId }),
+      )
+      .map((bot) => [bot.id, bot.raw]),
+  );
+};
+
+const isCurrentWorkspaceManagedBot = ({
+  bot,
+  currentWorkspaceId,
+}: {
+  bot: RecallScheduledBot;
+  currentWorkspaceId: string;
+}): boolean => {
+  const claimedWorkspaceId = bot.metadata.twentyWorkspaceId;
+
+  return (
+    isNonEmptyString(claimedWorkspaceId) &&
+    claimedWorkspaceId.trim() === currentWorkspaceId
+  );
 };
 
 const fetchDivergedCallRecordingCandidates = async (
@@ -195,21 +323,24 @@ const fetchDivergedCallRecordingCandidates = async (
   }));
 };
 
-// Anchored to meeting end: createdAt is scheduling time and can predate the meeting by weeks.
+// createdAt is scheduling time and can predate the meeting by weeks, so it bounds only candidates with no other dates left.
 const isOutsideConvergenceBound = (
   candidate: DivergedCallRecordingCandidate,
   convergenceLowerBound: Date,
 ): boolean => {
-  const meetingEndReference =
-    candidate.calendarEventEndsAt ?? candidate.createdAt;
+  const boundReference =
+    candidate.calendarEventEndsAt ??
+    candidate.calendarEventStartsAt ??
+    candidate.endedAt ??
+    candidate.startedAt ??
+    candidate.createdAt;
 
   return (
-    !isUndefined(meetingEndReference) &&
-    new Date(meetingEndReference).getTime() < convergenceLowerBound.getTime()
+    !isUndefined(boundReference) &&
+    new Date(boundReference).getTime() < convergenceLowerBound.getTime()
   );
 };
 
-// Until the meeting starts the bot has recorded nothing, so there is nothing to pull yet.
 const isBeforeMeetingStart = (
   candidate: DivergedCallRecordingCandidate,
   now: Date,
@@ -221,16 +352,28 @@ const convergeCallRecording = async ({
   client,
   candidate,
   externalBotId,
+  listedBot,
+  canFallbackToPerIdFetch,
   now,
   result,
 }: {
   client: CoreApiClient;
   candidate: DivergedCallRecordingCandidate;
   externalBotId: string;
+  listedBot: Record<string, unknown> | undefined;
+  canFallbackToPerIdFetch: boolean;
   now: Date;
   result: ConvergeDivergedCallRecordingsResult;
 }): Promise<void> => {
-  const botResult = await getRecallBot({ externalBotId });
+  const botResult = isUndefined(listedBot)
+    ? canFallbackToPerIdFetch
+      ? await getRecallBot({ externalBotId })
+      : undefined
+    : ({ ok: true, bot: listedBot } as const);
+
+  if (isUndefined(botResult)) {
+    return;
+  }
 
   if (!botResult.ok) {
     if (botResult.status === 404) {
@@ -256,6 +399,10 @@ const convergeCallRecording = async ({
 
   const externalRecordingId =
     candidate.externalRecordingId ?? convergence.externalRecordingId;
+
+  if (convergence.isRecallRecordingDone && isUndefined(externalRecordingId)) {
+    applyMissingArtifactsFailure({ candidate, updateData });
+  }
 
   if (convergence.isRecallRecordingDone && !isUndefined(externalRecordingId)) {
     const transcriptArtifactResult =
@@ -287,18 +434,6 @@ const convergeCallRecording = async ({
     Object.assign(updateData, mediaIngestionUpdate);
   }
 
-  const terminalArtifactGateFailureUpdate =
-    buildTerminalArtifactGateFailureUpdate({
-      candidate,
-      convergence,
-      externalRecordingId,
-      updateData,
-    });
-
-  if (!isUndefined(terminalArtifactGateFailureUpdate)) {
-    Object.assign(updateData, terminalArtifactGateFailureUpdate);
-  }
-
   const completesIngestion = shouldCompleteCallRecordingIngestion({
     current: candidate,
     updateData,
@@ -317,7 +452,28 @@ const convergeCallRecording = async ({
   result.updatedCallRecordingIds.push(candidate.id);
 };
 
-// Pure merge: fill only unset candidate fields and never downgrade status.
+// The bot completed without ever recording; FAILED rather than COMPLETED because completion bills.
+const applyMissingArtifactsFailure = ({
+  candidate,
+  updateData,
+}: {
+  candidate: DivergedCallRecordingCandidate;
+  updateData: CallRecordingUpdateFields;
+}): void => {
+  if (
+    updateData.status === CallRecordingStatus.FAILED ||
+    isCallRecordingStatusDowngrade({
+      fromStatus: candidate.status,
+      toStatus: CallRecordingStatus.FAILED,
+    })
+  ) {
+    return;
+  }
+
+  updateData.status = CallRecordingStatus.FAILED;
+  updateData.callRecorderFailureReason = 'recording_artifacts_unavailable';
+};
+
 const buildConvergenceFieldUpdates = ({
   candidate,
   convergence,
@@ -361,63 +517,6 @@ const buildConvergenceFieldUpdates = ({
   return updateData;
 };
 
-type TerminalArtifactGateFailureUpdate = {
-  status: CallRecordingStatus.FAILED;
-  callRecorderFailureReason: string;
-};
-
-const buildTerminalArtifactGateFailureUpdate = ({
-  candidate,
-  convergence,
-  externalRecordingId,
-  updateData,
-}: {
-  candidate: DivergedCallRecordingCandidate;
-  convergence: RecallBotConvergence;
-  externalRecordingId: string | undefined;
-  updateData: CallRecordingUpdateFields;
-}): TerminalArtifactGateFailureUpdate | undefined => {
-  if (
-    candidate.status === CallRecordingStatus.COMPLETED ||
-    updateData.status === CallRecordingStatus.FAILED ||
-    !convergence.isRecallRecordingDone ||
-    !isUndefined(externalRecordingId) ||
-    hasRecordingArtifactPath({ candidate, updateData })
-  ) {
-    return undefined;
-  }
-
-  return {
-    status: CallRecordingStatus.FAILED,
-    callRecorderFailureReason:
-      convergence.failureReason ?? 'recording_artifacts_unavailable',
-  };
-};
-
-const hasRecordingArtifactPath = ({
-  candidate,
-  updateData,
-}: {
-  candidate: DivergedCallRecordingCandidate;
-  updateData: CallRecordingUpdateFields;
-}): boolean => {
-  return (
-    isNonEmptyArray(updateData.audio ?? candidate.audio) ||
-    isNonEmptyArray(updateData.video ?? candidate.video) ||
-    hasReachableTranscript(updateData.transcript ?? candidate.transcript)
-  );
-};
-
-const hasReachableTranscript = (transcript: unknown): boolean => {
-  if (isUndefined(transcript)) {
-    return false;
-  }
-
-  const marker = parseTranscriptMarker(transcript);
-
-  return isUndefined(marker) || marker.status === 'PENDING';
-};
-
 const markCallRecordingFailedAfterBotLoss = async ({
   client,
   candidate,
@@ -429,7 +528,6 @@ const markCallRecordingFailedAfterBotLoss = async ({
   externalBotId: string;
   result: ConvergeDivergedCallRecordingsResult;
 }): Promise<void> => {
-  // externalBotId is kept for audit even though the bot is gone at Recall.
   console.warn(
     `[call-recorder] Recall bot ${externalBotId} for call recording ${candidate.id} no longer exists; it will not converge automatically`,
   );

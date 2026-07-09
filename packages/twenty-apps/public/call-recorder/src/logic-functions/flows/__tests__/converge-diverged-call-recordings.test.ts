@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { convergeDivergedCallRecordings } from 'src/logic-functions/flows/converge-diverged-call-recordings.util';
 
 const getRecallBotMock = vi.hoisted(() => vi.fn());
+const listScheduledRecallBotsMock = vi.hoisted(() => vi.fn());
+const getCurrentWorkspaceIdMock = vi.hoisted(() => vi.fn());
 const listRecallTranscriptsMock = vi.hoisted(() => vi.fn());
 const createAsyncRecallTranscriptMock = vi.hoisted(() => vi.fn());
 const downloadTranscriptMock = vi.hoisted(() => vi.fn());
@@ -12,6 +14,17 @@ const chargeCompletedCallRecordingMock = vi.hoisted(() => vi.fn());
 
 vi.mock('src/logic-functions/recall-api/get-recall-bot.util', () => ({
   getRecallBot: getRecallBotMock,
+}));
+
+vi.mock(
+  'src/logic-functions/recall-api/list-scheduled-recall-bots.util',
+  () => ({
+    listScheduledRecallBots: listScheduledRecallBotsMock,
+  }),
+);
+
+vi.mock('src/logic-functions/data/get-current-workspace-id.util', () => ({
+  getCurrentWorkspaceId: getCurrentWorkspaceIdMock,
 }));
 
 vi.mock('src/logic-functions/recall-api/list-recall-transcripts.util', () => ({
@@ -103,6 +116,15 @@ describe('convergeDivergedCallRecordings', () => {
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     getRecallBotMock.mockReset();
+    listScheduledRecallBotsMock.mockReset();
+    listScheduledRecallBotsMock.mockResolvedValue({
+      ok: true,
+      bots: [],
+    });
+    getCurrentWorkspaceIdMock.mockReset();
+    getCurrentWorkspaceIdMock.mockReturnValue(
+      '123e4567-e89b-12d3-a456-426614174000',
+    );
     listRecallTranscriptsMock.mockReset();
     listRecallTranscriptsMock.mockResolvedValue({
       ok: true,
@@ -183,7 +205,76 @@ describe('convergeDivergedCallRecordings', () => {
     });
   });
 
-  it('marks FAILED when Recall is done but has no recording artifact path', async () => {
+  it('uses a listed Recall bot snapshot instead of fetching the bot by id', async () => {
+    listScheduledRecallBotsMock.mockResolvedValue({
+      ok: true,
+      bots: [
+        {
+          id: 'recall-bot-1',
+          metadata: {
+            twentyWorkspaceId: '123e4567-e89b-12d3-a456-426614174000',
+          },
+          raw: {
+            id: 'recall-bot-1',
+            metadata: {
+              twentyWorkspaceId: '123e4567-e89b-12d3-a456-426614174000',
+            },
+            status_changes: [
+              {
+                code: 'in_call_recording',
+                created_at: '2026-06-09T13:02:30.000Z',
+              },
+              { code: 'done', created_at: '2026-06-09T14:05:00.000Z' },
+            ],
+            recordings: [
+              {
+                id: 'recall-recording-1',
+                started_at: '2026-06-09T13:02:00.000Z',
+                completed_at: '2026-06-09T14:00:00.000Z',
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const client = buildClient([buildStuckRecordingNode()]);
+
+    const result = await convergeDivergedCallRecordings({
+      client: client as unknown as CoreApiClient,
+      now: NOW,
+    });
+
+    expect(listScheduledRecallBotsMock).toHaveBeenCalledWith({
+      joinAtAfter: '2026-06-02T12:00:00.000Z',
+      joinAtBefore: '2026-06-10T13:00:00.000Z',
+      metadata: {
+        twentyWorkspaceId: '123e4567-e89b-12d3-a456-426614174000',
+      },
+    });
+    expect(getRecallBotMock).not.toHaveBeenCalled();
+    expect(result.updatedCallRecordingIds).toEqual(['call-recording-1']);
+  });
+
+  it('defers convergence without per-id fetches when the Recall bot list fails', async () => {
+    listScheduledRecallBotsMock.mockResolvedValue({
+      ok: false,
+      status: 429,
+      errorMessage: 'Recall API responded with HTTP 429',
+    });
+    const client = buildClient([buildStuckRecordingNode()]);
+
+    const result = await convergeDivergedCallRecordings({
+      client: client as unknown as CoreApiClient,
+      now: NOW,
+    });
+
+    expect(getRecallBotMock).not.toHaveBeenCalled();
+    expect(client.mutations).toEqual([]);
+    expect(result.updatedCallRecordingIds).toEqual([]);
+    expect(console.warn).toHaveBeenCalled();
+  });
+
+  it('fails the row when the bot completed without ever recording instead of looping forever', async () => {
     getRecallBotMock.mockResolvedValue({
       ok: true,
       bot: {
@@ -212,6 +303,35 @@ describe('convergeDivergedCallRecordings', () => {
       },
     ]);
     expect(result.updatedCallRecordingIds).toEqual(['call-recording-1']);
+  });
+
+  it('keeps the bot failure reason when a failed bot also has no recording', async () => {
+    getRecallBotMock.mockResolvedValue({
+      ok: true,
+      bot: {
+        status_changes: [
+          { code: 'done', created_at: '2026-06-09T14:04:00.000Z' },
+          { code: 'fatal', created_at: '2026-06-09T14:05:00.000Z' },
+        ],
+        recordings: [],
+      },
+    });
+    const client = buildClient([buildStuckRecordingNode()]);
+
+    await convergeDivergedCallRecordings({
+      client: client as unknown as CoreApiClient,
+      now: NOW,
+    });
+
+    expect(client.mutations).toEqual([
+      {
+        id: 'call-recording-1',
+        data: {
+          status: 'FAILED',
+          callRecorderFailureReason: 'fatal',
+        },
+      },
+    ]);
   });
 
   it('completes and charges when convergence lands the last artifact', async () => {
@@ -562,7 +682,7 @@ describe('convergeDivergedCallRecordings', () => {
     expect(console.warn).toHaveBeenCalled();
   });
 
-  it('converges candidates created long before a recently ended meeting', async () => {
+  it('does not use old createdAt as the convergence bound when calendar data is missing', async () => {
     getRecallBotMock.mockResolvedValue({
       ok: true,
       bot: {
@@ -573,6 +693,7 @@ describe('convergeDivergedCallRecordings', () => {
     });
     const client = buildClient([
       buildStuckRecordingNode({
+        calendarEvent: null,
         createdAt: '2026-06-01T12:00:00.000Z',
         startedAt: '2026-06-09T13:02:00.000Z',
       }),
@@ -587,6 +708,63 @@ describe('convergeDivergedCallRecordings', () => {
       externalBotId: 'recall-bot-1',
     });
     expect(result.unconvergeableCallRecordingIds).toEqual([]);
+  });
+
+  it('prunes an eventless candidate that never started once createdAt passes the bound', async () => {
+    const client = buildClient([
+      buildStuckRecordingNode({
+        calendarEvent: null,
+        createdAt: '2026-06-01T12:00:00.000Z',
+      }),
+    ]);
+
+    const result = await convergeDivergedCallRecordings({
+      client: client as unknown as CoreApiClient,
+      now: NOW,
+    });
+
+    expect(getRecallBotMock).not.toHaveBeenCalled();
+    expect(client.mutations).toEqual([]);
+    expect(result.unconvergeableCallRecordingIds).toEqual(['call-recording-1']);
+  });
+
+  it('rotates the capped per-id fallback window so the same tail is not always skipped', async () => {
+    getRecallBotMock.mockResolvedValue({
+      ok: false,
+      status: 500,
+      errorMessage: 'temporary outage',
+    });
+    const candidateNodes = Array.from({ length: 27 }, (_, index) =>
+      buildStuckRecordingNode({
+        id: `call-recording-${index + 1}`,
+        externalBotId: `recall-bot-${index + 1}`,
+        calendarEvent: null,
+      }),
+    );
+
+    await convergeDivergedCallRecordings({
+      client: buildClient(candidateNodes) as unknown as CoreApiClient,
+      now: new Date(0),
+    });
+
+    expect(
+      getRecallBotMock.mock.calls.map(([request]) => request.externalBotId),
+    ).toEqual(
+      Array.from({ length: 25 }, (_, index) => `recall-bot-${index + 1}`),
+    );
+
+    getRecallBotMock.mockClear();
+
+    await convergeDivergedCallRecordings({
+      client: buildClient(candidateNodes) as unknown as CoreApiClient,
+      now: new Date(15 * 60 * 1000),
+    });
+
+    expect(
+      getRecallBotMock.mock.calls.map(([request]) => request.externalBotId),
+    ).toEqual(
+      Array.from({ length: 25 }, (_, index) => `recall-bot-${index + 2}`),
+    );
   });
 
   it('applies the downgrade guard to pulled statuses while still filling timestamps', async () => {
