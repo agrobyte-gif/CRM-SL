@@ -3,11 +3,16 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryGeneratedColumn,
+  type Relation,
   UpdateDateColumn,
 } from 'typeorm';
 
+import { ADD_WORKFLOW_VERSION_SYNCABLE_COLUMNS_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-20/add-workflow-version-syncable-columns-upgrade-command-name.constant';
 import { CREATE_WORKFLOW_VERSION_CORE_TABLE_UPGRADE_COMMAND_NAME } from 'src/database/commands/upgrade-version-command/2-20/create-workflow-version-core-table-upgrade-command-name.constant';
+import { type ApplicationEntity } from 'src/engine/core-modules/application/application.entity';
 import { WasIntroducedInUpgrade } from 'src/engine/core-modules/upgrade/decorators/was-introduced-in-upgrade.decorator';
 import { WorkspaceRelatedEntity } from 'src/engine/workspace-manager/types/workspace-related-entity';
 import { type WorkflowAction } from 'src/modules/workflow/workflow-executor/workflow-actions/types/workflow-action.type';
@@ -29,6 +34,8 @@ export enum WorkflowVersionStatus {
   unique: true,
   where: `"status" = 'ACTIVE'`,
 })
+@Index(['workspaceId', 'universalIdentifier'], { unique: true })
+@Index('IDX_WORKFLOW_VERSION_APPLICATION_ID', ['applicationId'])
 export class WorkflowVersionEntity extends WorkspaceRelatedEntity {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -49,6 +56,24 @@ export class WorkflowVersionEntity extends WorkspaceRelatedEntity {
 
   @Column({ type: 'uuid', nullable: false })
   workflowId: string;
+
+  @WasIntroducedInUpgrade({
+    upgradeCommandName:
+      ADD_WORKFLOW_VERSION_SYNCABLE_COLUMNS_UPGRADE_COMMAND_NAME,
+  })
+  @Column({ type: 'uuid', nullable: true })
+  universalIdentifier: string | null;
+
+  @WasIntroducedInUpgrade({
+    upgradeCommandName:
+      ADD_WORKFLOW_VERSION_SYNCABLE_COLUMNS_UPGRADE_COMMAND_NAME,
+  })
+  @Column({ type: 'uuid', nullable: true })
+  applicationId: string | null;
+
+  @ManyToOne('ApplicationEntity', { onDelete: 'CASCADE', nullable: true })
+  @JoinColumn({ name: 'applicationId' })
+  application: Relation<ApplicationEntity> | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
