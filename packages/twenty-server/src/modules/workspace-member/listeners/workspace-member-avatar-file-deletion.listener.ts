@@ -74,6 +74,10 @@ export class WorkspaceMemberAvatarFileDeletionListener {
   ): string[] {
     return payload.events
       .map((event) => {
+        if (!event.properties.updatedFields.includes('avatarUrl')) {
+          return undefined;
+        }
+
         const beforeAvatarUrl = event.properties.before.avatarUrl;
 
         if (!isDefined(beforeAvatarUrl)) {
