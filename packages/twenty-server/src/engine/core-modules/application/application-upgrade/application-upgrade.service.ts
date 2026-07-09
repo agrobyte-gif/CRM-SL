@@ -13,6 +13,8 @@ import {
   ApplicationException,
   ApplicationExceptionCode,
 } from 'src/engine/core-modules/application/application.exception';
+import { MetricsService } from 'src/engine/core-modules/metrics/metrics.service';
+import { MetricsKeys } from 'src/engine/core-modules/metrics/types/metrics-keys.type';
 import { TwentyConfigService } from 'src/engine/core-modules/twenty-config/twenty-config.service';
 
 const npmPackageMetadataSchema = z.object({
@@ -30,6 +32,7 @@ export class ApplicationUpgradeService {
     private readonly applicationRepository: Repository<ApplicationEntity>,
     private readonly applicationInstallService: ApplicationInstallService,
     private readonly twentyConfigService: TwentyConfigService,
+    private readonly metricsService: MetricsService,
   ) {}
 
   async checkForUpdates(
@@ -66,9 +69,33 @@ export class ApplicationUpgradeService {
         return null;
       }
 
-      await this.appRegistrationRepository.update(appRegistration.id, {
-        latestAvailableVersion: parsed.data.version,
-      });
+      // Atomic conditional update so this fires exactly once per real version
+      // bump even when the catalog-sync path converges latestAvailableVersion
+      // concurrently: only the write that actually changes the row emits.
+      const updateResult = await this.appRegistrationRepository
+        .createQueryBuilder()
+        .update(ApplicationRegistrationEntity)
+        .set({ latestAvailableVersion: parsed.data.version })
+        .where('id = :id', { id: appRegistration.id })
+        .andWhere('"latestAvailableVersion" IS DISTINCT FROM :newVersion', {
+          newVersion: parsed.data.version,
+        })
+        .execute();
+
+      const isNewVersion = (updateResult.affected ?? 0) > 0;
+
+      if (isNewVersion) {
+        this.metricsService.incrementCounterBy({
+          key: MetricsKeys.AppRegistrationVersionPublished,
+          amount: 1,
+          attributes: {
+            universal_identifier: appRegistration.universalIdentifier,
+            app_name: appRegistration.name,
+            source_type: appRegistration.sourceType,
+            version: parsed.data.version,
+          },
+        });
+      }
 
       return parsed.data.version;
     } catch (error) {

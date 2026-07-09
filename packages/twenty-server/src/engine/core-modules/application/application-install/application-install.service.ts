@@ -20,7 +20,10 @@ import { ApplicationRegistrationSourceType } from 'src/engine/core-modules/appli
 import { ManifestAssetUrlResolverService } from 'src/engine/core-modules/application/application-registration/manifest-asset-url-resolver.service';
 import { ApplicationEntity } from 'src/engine/core-modules/application/application.entity';
 import { ApplicationService } from 'src/engine/core-modules/application/application.service';
-import { ApplicationPackageFetcherService } from 'src/engine/core-modules/application/application-package/application-package-fetcher.service';
+import {
+  ApplicationPackageFetcherService,
+  type ResolvedPackage,
+} from 'src/engine/core-modules/application/application-package/application-package-fetcher.service';
 import { ApplicationVersionValidationService } from 'src/engine/core-modules/application/application-package/application-version-validation.service';
 import { VERSION_REASON_TO_APPLICATION_EXCEPTION_CODE } from 'src/engine/core-modules/application/application-package/constants/version-reason-to-exception-code.constant';
 import { ApplicationSyncService } from 'src/engine/core-modules/application/application-manifest/application-sync.service';
@@ -33,6 +36,8 @@ import {
 import { InjectMessageQueue } from 'src/engine/core-modules/message-queue/decorators/message-queue.decorator';
 import { MessageQueue } from 'src/engine/core-modules/message-queue/message-queue.constants';
 import { MessageQueueService } from 'src/engine/core-modules/message-queue/services/message-queue.service';
+import { MetricsService } from 'src/engine/core-modules/metrics/metrics.service';
+import { MetricsKeys } from 'src/engine/core-modules/metrics/types/metrics-keys.type';
 import { SdkClientGenerationService } from 'src/engine/core-modules/sdk-client/sdk-client-generation.service';
 import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
 import { LogicFunctionExecutorService } from 'src/engine/core-modules/logic-function/logic-function-executor/logic-function-executor.service';
@@ -57,6 +62,7 @@ export class ApplicationInstallService {
     private readonly messageQueueService: MessageQueueService,
     private readonly workspaceCacheService: WorkspaceCacheService,
     private readonly manifestAssetUrlResolverService: ManifestAssetUrlResolverService,
+    private readonly metricsService: MetricsService,
   ) {}
 
   async installApplication(params: {
@@ -123,6 +129,98 @@ export class ApplicationInstallService {
       return true;
     }
 
+    try {
+      const existingApplication =
+        await this.applicationService.findByUniversalIdentifier({
+          universalIdentifier: appRegistration.universalIdentifier,
+          workspaceId: params.workspaceId,
+        });
+
+      return await this.recordInstallMetrics(
+        {
+          appRegistration,
+          resolvedPackage,
+          isVersionUpgrade: isDefined(existingApplication),
+        },
+        () =>
+          this.runInstall({
+            appRegistration,
+            params,
+            resolvedPackage,
+            existingApplication,
+          }),
+      );
+    } finally {
+      await this.applicationPackageFetcherService.cleanupExtractedDir(
+        resolvedPackage.cleanupDir,
+      );
+    }
+  }
+
+  // Wraps an install/upgrade attempt so its success/failure counter is emitted
+  // from one place, keeping the install logic itself metrics-free. The
+  // install-vs-upgrade key and app attributes come from the pre-resolved
+  // context, so a failure at any point (compatibility, version checks,
+  // creation, hooks) is still counted with the right label.
+  private async recordInstallMetrics(
+    context: {
+      appRegistration: ApplicationRegistrationEntity;
+      resolvedPackage: ResolvedPackage;
+      isVersionUpgrade: boolean;
+    },
+    install: () => Promise<boolean>,
+  ): Promise<boolean> {
+    const { appRegistration, resolvedPackage, isVersionUpgrade } = context;
+
+    const attributes = {
+      universal_identifier: appRegistration.universalIdentifier,
+      app_name: resolvedPackage.manifest.application.displayName,
+      source_type: appRegistration.sourceType,
+      version: resolvedPackage.packageJson.version ?? 'unknown',
+    };
+
+    try {
+      const result = await install();
+
+      this.metricsService.incrementCounterBy({
+        key: isVersionUpgrade
+          ? MetricsKeys.AppUpgradeSucceeded
+          : MetricsKeys.AppInstallSucceeded,
+        amount: 1,
+        attributes,
+      });
+
+      return result;
+    } catch (error) {
+      this.metricsService.incrementCounterBy({
+        key: isVersionUpgrade
+          ? MetricsKeys.AppUpgradeFailed
+          : MetricsKeys.AppInstallFailed,
+        amount: 1,
+        attributes: {
+          ...attributes,
+          error_code:
+            error instanceof ApplicationException ? error.code : 'UNKNOWN',
+        },
+      });
+
+      throw error;
+    }
+  }
+
+  private async runInstall({
+    appRegistration,
+    params,
+    resolvedPackage,
+    existingApplication,
+  }: {
+    appRegistration: ApplicationRegistrationEntity;
+    params: { version?: string; workspaceId: string };
+    resolvedPackage: ResolvedPackage;
+    existingApplication: ApplicationEntity | null;
+  }): Promise<boolean> {
+    const universalIdentifier = appRegistration.universalIdentifier;
+
     const requiredServerVersion =
       resolvedPackage.packageJson.engines?.['twenty'];
 
@@ -135,23 +233,11 @@ export class ApplicationInstallService {
       );
 
     if (!versionValidation.compatible) {
-      await this.applicationPackageFetcherService.cleanupExtractedDir(
-        resolvedPackage.cleanupDir,
-      );
-
       throw new ApplicationException(
         versionValidation.message,
         VERSION_REASON_TO_APPLICATION_EXCEPTION_CODE[versionValidation.reason],
       );
     }
-
-    const universalIdentifier = appRegistration.universalIdentifier;
-
-    const existingApplication =
-      await this.applicationService.findByUniversalIdentifier({
-        universalIdentifier,
-        workspaceId: params.workspaceId,
-      });
 
     const isVersionUpgrade = isDefined(existingApplication);
 
@@ -178,6 +264,9 @@ export class ApplicationInstallService {
 
     const incomingVersion = resolvedPackage.packageJson.version;
 
+    // Rollback is scoped to the work after the application row exists: reaching
+    // this catch means creation succeeded, so a fresh install (not an upgrade)
+    // is the only case that needs uninstalling.
     try {
       if (
         isVersionUpgrade &&
@@ -287,12 +376,6 @@ export class ApplicationInstallService {
       }
 
       throw error;
-    } finally {
-      if (resolvedPackage) {
-        await this.applicationPackageFetcherService.cleanupExtractedDir(
-          resolvedPackage.cleanupDir,
-        );
-      }
     }
   }
 
