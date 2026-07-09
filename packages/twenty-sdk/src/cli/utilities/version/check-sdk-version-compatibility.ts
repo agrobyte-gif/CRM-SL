@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { join } from 'path';
+import { join } from 'node:path';
 
 import { pathExists } from '@/cli/utilities/file/fs-utils';
 import chalk from 'chalk';

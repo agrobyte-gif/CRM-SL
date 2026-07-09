@@ -1,5 +1,5 @@
 import { CURRENT_EXECUTION_DIRECTORY } from '@/cli/utilities/config/current-execution-directory';
-import { join } from 'path';
+import { join } from 'node:path';
 
 export const formatPath = (appPath?: string) => {
   return appPath && !appPath?.startsWith('/')

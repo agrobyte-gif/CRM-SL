@@ -1,7 +1,7 @@
-import crypto from 'crypto';
+import crypto from 'node:crypto';
 import type * as esbuild from 'esbuild';
 import { readFile } from 'node:fs/promises';
-import path from 'path';
+import path from 'node:path';
 import { type OnFileBuiltCallback } from '@/cli/utilities/build/common/restartable-watcher-interface';
 import { type FileFolder } from 'twenty-shared/types';
 

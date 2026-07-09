@@ -3,9 +3,9 @@ import { pathExists } from '@/cli/utilities/file/fs-utils';
 import { type ValidationResult } from '@/sdk/define';
 import { createHash } from 'node:crypto';
 import * as esbuild from 'esbuild';
-import { createRequire } from 'module';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
-import path from 'path';
+import path from 'node:path';
 import { isDefined, isPlainObject } from 'twenty-shared/utils';
 
 type CompiledModuleWrapper = (

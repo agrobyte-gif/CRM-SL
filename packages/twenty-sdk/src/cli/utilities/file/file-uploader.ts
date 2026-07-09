@@ -1,5 +1,5 @@
 import { ApiService } from '@/cli/utilities/api/api-service';
-import path, { relative } from 'path';
+import path, { relative } from 'node:path';
 import { type FileFolder } from 'twenty-shared/types';
 import { OUTPUT_DIR } from 'twenty-shared/application';
 

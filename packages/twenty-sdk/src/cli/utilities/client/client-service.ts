@@ -1,4 +1,4 @@
-import { join } from 'path';
+import { join } from 'node:path';
 
 import { ApiService } from '@/cli/utilities/api/api-service';
 import { replaceCoreClient } from 'twenty-client-sdk/generate';

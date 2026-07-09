@@ -1,5 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import * as path from 'path';
+import * as path from 'node:path';
 
 import { ensureDir, ensureFile } from '@/cli/utilities/file/fs-utils';
 

@@ -1,4 +1,4 @@
-import path from 'path';
+import path from 'node:path';
 
 import { ensureDir, writeJson } from '@/cli/utilities/file/fs-utils';
 import { type Manifest, OUTPUT_DIR } from 'twenty-shared/application';

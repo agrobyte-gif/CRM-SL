@@ -14,7 +14,7 @@ import { SyncApplicationOrchestratorStep } from '@/cli/utilities/dev/orchestrato
 import { UploadFilesOrchestratorStep } from '@/cli/utilities/dev/orchestrator/steps/upload-files-orchestrator-step';
 import { serializeError } from '@/cli/utilities/error/serialize-error';
 import { emptyDir, ensureDir } from '@/cli/utilities/file/fs-utils';
-import path from 'path';
+import path from 'node:path';
 import { type Manifest, OUTPUT_DIR } from 'twenty-shared/application';
 
 export type DevModeOrchestratorOptions = {

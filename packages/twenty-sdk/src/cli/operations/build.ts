@@ -1,5 +1,5 @@
-import { execSync } from 'child_process';
-import path from 'path';
+import { execSync } from 'node:child_process';
+import path from 'node:path';
 
 import { applyGeneratedCover } from '@/cli/utilities/build/cover/apply-generated-cover';
 import { buildApplication } from '@/cli/utilities/build/common/build-application';

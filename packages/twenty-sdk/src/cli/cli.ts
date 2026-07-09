@@ -3,7 +3,7 @@ import { registerCommands } from '@/cli/commands';
 import { ConfigService } from '@/cli/utilities/config/config-service';
 import chalk from 'chalk';
 import { Command, CommanderError } from 'commander';
-import { inspect } from 'util';
+import { inspect } from 'node:util';
 import packageJson from '../../package.json';
 
 inspect.defaultOptions.depth = 10;

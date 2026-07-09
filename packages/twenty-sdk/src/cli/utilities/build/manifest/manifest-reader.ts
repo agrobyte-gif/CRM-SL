@@ -1,6 +1,6 @@
 import { buildManifest } from '@/cli/utilities/build/manifest/manifest-build';
 import { ensureDir, pathExists, readJson } from '@/cli/utilities/file/fs-utils';
-import path from 'path';
+import path from 'node:path';
 import { type Manifest, OUTPUT_DIR } from 'twenty-shared/application';
 
 export const readManifestFromFile = async (

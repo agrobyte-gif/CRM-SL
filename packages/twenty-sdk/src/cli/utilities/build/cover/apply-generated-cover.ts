@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { basename, extname, join } from 'path';
+import { basename, extname, join } from 'node:path';
 import { type AssetManifest, type Manifest } from 'twenty-shared/application';
 import { isDefined } from 'twenty-shared/utils';
 

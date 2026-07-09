@@ -1,5 +1,5 @@
 import { pathExists, readJson } from '@/cli/utilities/file/fs-utils';
-import path from 'path';
+import path from 'node:path';
 import { isDefined } from 'twenty-shared/utils';
 
 type PackageJsonDependencies = {

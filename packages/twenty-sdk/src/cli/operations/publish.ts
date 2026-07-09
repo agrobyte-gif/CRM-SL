@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { execFileSync } from 'node:child_process';
 
 import { runSafe } from '@/cli/utilities/run-safe';
 import { appBuild } from './build';
