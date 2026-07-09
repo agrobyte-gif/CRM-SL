@@ -42,15 +42,28 @@ export class DataSeedWorkspaceCommand extends CommandRunner {
       ? [SEED_APPLE_WORKSPACE_ID]
       : [SEED_APPLE_WORKSPACE_ID, SEED_YCOMBINATOR_WORKSPACE_ID];
 
-    try {
-      for (const workspaceId of workspaceIds) {
+    const seedErrors: { workspaceId: string; error: Error }[] = [];
+
+    for (const workspaceId of workspaceIds) {
+      try {
         await this.devSeederService.seedDev(workspaceId, {
           light: options.light,
         });
+      } catch (error) {
+        this.logger.error(error);
+        this.logger.error(error.stack);
+        seedErrors.push({ workspaceId, error: error as Error });
       }
-    } catch (error) {
-      this.logger.error(error);
-      this.logger.error(error.stack);
+    }
+
+    // Failing silently here would let dependent steps (e.g. integration
+    // tests) run against a half-seeded database.
+    if (seedErrors.length > 0) {
+      throw new Error(
+        `Workspace seeding failed for: ${seedErrors
+          .map(({ workspaceId, error }) => `${workspaceId} (${error.message})`)
+          .join(', ')}`,
+      );
     }
   }
 }

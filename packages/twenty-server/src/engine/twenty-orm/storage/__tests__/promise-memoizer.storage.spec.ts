@@ -142,6 +142,34 @@ describe('PromiseMemoizer', () => {
       expect(result2).toBe('test-value');
       expect(mockFactory).toHaveBeenCalledTimes(1);
     });
+
+    it('should not cache a value cleared while its factory was in flight', async () => {
+      let resolveFactory: (value: string) => void;
+      const factoryPromise = new Promise<string>((resolve) => {
+        resolveFactory = resolve;
+      });
+
+      mockFactory.mockImplementation(() => factoryPromise);
+
+      const inFlightPromise = memoizer.memoizePromiseAndExecute(
+        'test-key-1',
+        mockFactory,
+      );
+
+      await memoizer.clearKeys('test-key');
+
+      resolveFactory!('stale-value');
+      await inFlightPromise;
+
+      mockFactory.mockResolvedValue('fresh-value');
+
+      const result = await memoizer.memoizePromiseAndExecute(
+        'test-key-1',
+        mockFactory,
+      );
+
+      expect(result).toBe('fresh-value');
+    });
   });
 
   describe('clearKey', () => {
@@ -164,6 +192,37 @@ describe('PromiseMemoizer', () => {
     it('should handle non-existent key', async () => {
       await memoizer.clearKey('non-existent-key-1', mockOnDelete);
       expect(mockOnDelete).not.toHaveBeenCalled();
+    });
+
+    it('should not return a pre-clear in-flight promise after clearKey', async () => {
+      let resolveFactory: (value: string) => void;
+      const factoryPromise = new Promise<string>((resolve) => {
+        resolveFactory = resolve;
+      });
+
+      mockFactory.mockImplementation(() => factoryPromise);
+
+      const inFlightPromise = memoizer.memoizePromiseAndExecute(
+        'test-key-1',
+        mockFactory,
+      );
+
+      await memoizer.clearKey('test-key-1');
+
+      mockFactory.mockResolvedValue('fresh-value');
+
+      // Resolve the stale factory only after the second call is issued, so a
+      // regression fails the assertion instead of deadlocking the test.
+      const resultPromise = memoizer.memoizePromiseAndExecute(
+        'test-key-1',
+        mockFactory,
+      );
+
+      resolveFactory!('stale-value');
+
+      const [result] = await Promise.all([resultPromise, inFlightPromise]);
+
+      expect(result).toBe('fresh-value');
     });
   });
 
