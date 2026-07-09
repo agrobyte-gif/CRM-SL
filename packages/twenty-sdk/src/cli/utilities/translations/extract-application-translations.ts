@@ -1,5 +1,5 @@
 import { readdir } from 'node:fs/promises';
-import path from 'path';
+import path from 'node:path';
 
 import { type Manifest } from 'twenty-shared/application';
 import { SOURCE_LOCALE, type AppLocale } from 'twenty-shared/translations';

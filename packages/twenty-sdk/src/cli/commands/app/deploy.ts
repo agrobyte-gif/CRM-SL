@@ -1,4 +1,4 @@
-import path from 'path';
+import path from 'node:path';
 
 import { appBuild } from '@/cli/operations/build';
 import { appDeploy } from '@/cli/operations/deploy';

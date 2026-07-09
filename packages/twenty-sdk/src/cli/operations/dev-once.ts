@@ -1,4 +1,4 @@
-import path from 'path';
+import path from 'node:path';
 import { type Manifest, OUTPUT_DIR } from 'twenty-shared/application';
 import { type MetadataValidationErrorResponse } from 'twenty-shared/metadata';
 import { isPlainObject } from 'twenty-shared/utils';

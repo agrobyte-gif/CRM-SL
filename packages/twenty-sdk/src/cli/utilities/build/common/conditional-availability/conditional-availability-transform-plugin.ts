@@ -1,5 +1,5 @@
 import type * as esbuild from 'esbuild';
-import * as fs from 'fs/promises';
+import * as fs from 'node:fs/promises';
 
 import { transformConditionalAvailabilityExpressionsForEsBuildPlugin } from './utils/transform-conditional-availability-expressions';
 

@@ -1,4 +1,4 @@
-import path, { relative } from 'path';
+import path, { relative } from 'node:path';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { ASSETS_DIR } from 'twenty-shared/application';
 import { type ChokidarFsEvent } from '@/cli/types';

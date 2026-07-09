@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import inquirer from 'inquirer';
 import { writeFile } from 'node:fs/promises';
-import { join, relative } from 'path';
+import { join, relative } from 'node:path';
 import { SyncableEntity } from 'twenty-shared/application';
 import {
   FieldMetadataType,

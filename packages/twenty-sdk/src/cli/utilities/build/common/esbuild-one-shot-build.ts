@@ -1,7 +1,7 @@
 import { processEsbuildResult } from '@/cli/utilities/build/common/esbuild-result-processor';
 import { type OnFileBuiltCallback } from '@/cli/utilities/build/common/restartable-watcher-interface';
 import * as esbuild from 'esbuild';
-import path from 'path';
+import path from 'node:path';
 import { type FileFolder } from 'twenty-shared/types';
 
 export type EsbuildOneShotBuildOptions = {

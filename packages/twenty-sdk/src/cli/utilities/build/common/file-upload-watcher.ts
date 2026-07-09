@@ -1,7 +1,7 @@
 import chokidar, { type FSWatcher } from 'chokidar';
-import crypto from 'crypto';
+import crypto from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { dirname, join, relative } from 'path';
+import { dirname, join, relative } from 'node:path';
 import { OUTPUT_DIR } from 'twenty-shared/application';
 import { type FileFolder } from 'twenty-shared/types';
 

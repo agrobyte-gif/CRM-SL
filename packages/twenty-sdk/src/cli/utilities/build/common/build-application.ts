@@ -1,6 +1,6 @@
-import crypto from 'crypto';
+import crypto from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'path';
+import { dirname, join } from 'node:path';
 import {
   NODE_ESM_CJS_BANNER,
   OUTPUT_DIR,

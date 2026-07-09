@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import * as os from 'os';
-import * as path from 'path';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { ensureDir } from '@/cli/utilities/file/fs-utils';
 import { compareSemver } from '@/cli/utilities/version/compare-semver';

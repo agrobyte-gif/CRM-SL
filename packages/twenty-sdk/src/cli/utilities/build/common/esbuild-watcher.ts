@@ -11,7 +11,7 @@ import {
 } from '@/cli/utilities/build/common/restartable-watcher-interface';
 import { createTypecheckPlugin } from '@/cli/utilities/build/common/typecheck-plugin';
 import * as esbuild from 'esbuild';
-import path from 'path';
+import path from 'node:path';
 import { NODE_ESM_CJS_BANNER, OUTPUT_DIR } from 'twenty-shared/application';
 import { FileFolder } from 'twenty-shared/types';
 
