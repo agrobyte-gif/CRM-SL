@@ -27,9 +27,16 @@ const mockEnqueueWarningSnackBar = jest.fn();
 const mockCloseSidePanelMenu = jest.fn();
 const mockSetCommandMenuItemProgress = jest.fn();
 const mockCopyToClipboard = jest.fn();
+const mockApolloQuery = jest.fn();
 
 let mockCurrentUser: { id: string } | null = { id: 'user-123' };
 let mockIsMobile = false;
+
+jest.mock('@apollo/client/react', () => ({
+  useApolloClient: () => ({
+    query: mockApolloQuery,
+  }),
+}));
 
 jest.mock('~/hooks/useNavigateApp', () => ({
   useNavigateApp: () => mockNavigateApp,
@@ -528,6 +535,68 @@ describe('useFrontComponentExecutionContext', () => {
         resetNavigationStack: undefined,
         recordContext: { recordId: 'lead-1', objectNameSingular: 'lead' },
       });
+      expect(mockApolloQuery).not.toHaveBeenCalled();
+    });
+
+    it('should resolve a universal identifier to the front component id', async () => {
+      mockApolloQuery.mockResolvedValue({
+        data: {
+          frontComponents: [
+            { id: 'fc-db-id-1', universalIdentifier: 'fc-universal-id-1' },
+            { id: 'fc-db-id-2', universalIdentifier: 'fc-universal-id-2' },
+          ],
+        },
+      });
+
+      const { result } = renderUseFrontComponentExecutionContext({
+        frontComponentId: FRONT_COMPONENT_ID,
+      });
+
+      await act(async () => {
+        await result.current.frontComponentHostCommunicationApi.openSidePanelPage(
+          {
+            page: SidePanelPages.ViewFrontComponent,
+            frontComponentUniversalIdentifier: 'fc-universal-id-2',
+            pageTitle: 'My Component',
+            pageIcon: 'IconBolt',
+          },
+        );
+      });
+
+      expect(mockOpenFrontComponentInSidePanel).toHaveBeenCalledWith({
+        frontComponentId: 'fc-db-id-2',
+        pageTitle: 'My Component',
+        pageIcon: 'icon-IconBolt',
+        resetNavigationStack: undefined,
+        recordContext: undefined,
+      });
+    });
+
+    it('should show an error and not open the panel when the universal identifier does not resolve', async () => {
+      mockApolloQuery.mockResolvedValue({
+        data: {
+          frontComponents: [
+            { id: 'fc-db-id-1', universalIdentifier: 'fc-universal-id-1' },
+          ],
+        },
+      });
+
+      const { result } = renderUseFrontComponentExecutionContext({
+        frontComponentId: FRONT_COMPONENT_ID,
+      });
+
+      await act(async () => {
+        await result.current.frontComponentHostCommunicationApi.openSidePanelPage(
+          {
+            page: SidePanelPages.ViewFrontComponent,
+            frontComponentUniversalIdentifier: 'unknown-universal-id',
+            pageTitle: 'My Component',
+          },
+        );
+      });
+
+      expect(mockEnqueueErrorSnackBar).toHaveBeenCalled();
+      expect(mockOpenFrontComponentInSidePanel).not.toHaveBeenCalled();
     });
   });
 
